@@ -1,0 +1,15 @@
+citHeader("To cite ASRimpute in publications use:")
+
+bibentry(
+  bibtype = "Manual",
+  title   = "ASRimpute: Imputation of SNP marker matrices and its evaluation",
+  author  = c(
+    as.person("Vander Fillipe de Souza"),
+    as.person("Giovanni Galli"),
+    as.person("Darren Murray"),
+    as.person("Salvador Gezan")),
+  year     = 2025,
+  organization = "VSN International",
+  address = "Hemel Hempstead, United Kingdom",
+  textVersion = paste("Souza, V.F., Galli, G., Murray, D., Gezan, S. 2025. ASRimpute: Imputation of SNP marker matrices and its evaluation. Version 0.0.0.9000 VSN International, Hemel Hempstead, United Kingdom.")
+)

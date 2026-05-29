@@ -1,0 +1,48 @@
+Type: Package
+Package: ASRimpute
+Title: ASRimpute: Imputation of SNP marker matrices and its evaluation
+Version: 0.1.1
+Authors@R: c(
+    person('Vander Fillipe de', 'Souza', , 'vander.souza@vsni.co.uk', role = 'aut'),
+    person('Giovanni', 'Galli', , 'giovanni.galli@vsni.co.uk', role = 'aut'),
+    person('Darren', 'Murray', , 'darren.murray@vsni.co.uk', role = 'aut'),
+    person('Salvador', 'Gezan', , 'salvador.gezan@vsni.co.uk', role = c('aut', 'cre')),
+    person(given = 'VSN International', 'support@vsni.co.uk', role = 'cph')
+  )
+Description: The 'ASRimpute' package offers a comprehensive solution for 
+  imputation of genomic SNP marker data and its evaluation. This library includes
+  functions to impute missing SNP values using simple/naive approaches, such as
+  mean and mode imputation, but it also imputes values using the Beagle software
+  (BEAGLE5.5) with and without the use of genetic maps, by using a simplified
+  interface with R. This package contains a few functions to summarize and 
+  visualize missing and imputed data. In addition, several tools are integrated
+  that assist with the evaluation and comparison of imputation methods. These
+  can mask some marker data (i.e., delete at random) and after performing some
+  imputation this can be assessed in terms of its efficiency and also compared
+  against other methods. The goal is to evaluate and select the best approach
+  for future imputation on a given genomic dataset.
+License: MIT + file LICENSE
+Depends: 
+    R (>= 4.1.0)
+Imports:
+    parallel,
+    data.table,
+    R.utils,
+    ASRtools
+Suggests:
+    testthat (>= 3.0.0),
+    ggplot2,
+    scattermore,
+    ASRgenomics,
+    knitr,
+    rmarkdown
+Remotes:
+    VSNinternational/asrtools@*release,
+VignetteBuilder: knitr
+Config/testthat/edition: 3
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.3
+LazyData: true
+LazyDataCompression: bzip2
+Language: en-GB
