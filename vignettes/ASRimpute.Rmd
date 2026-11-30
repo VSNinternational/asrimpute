@@ -1,0 +1,320 @@
+---
+title: "Introduction to ASRimpute"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 3
+vignette: >
+  %\VignetteIndexEntry{Introduction to ASRimpute}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+<div style="text-align: left; margin-bottom: 5px; margin-top: 25px;">
+  <img src="../man/figures/logo.png" alt="ASRimpute logo" style="height: 5em;"/>
+</div>
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.align = "center",
+  fig.width = 6,
+  fig.height = 4
+)
+```
+
+## Description
+
+The `ASRimpute` package offers a comprehensive solution for imputation of genomic SNP marker data and its evaluation. The library includes functions to impute missing SNP values using simple/naive approaches, such as **mean** and **mode** imputation, but it also imputes values using [**Beagle 5.5**](https://faculty.washington.edu/browning/beagle/beagle.html) with and without the use of genetic maps, through a simplified interface within [**R**](https://www.r-project.org/).
+
+The package also contains functions to summarize and visualize missing and imputed data. In addition, several tools are integrated to assist with the evaluation and comparison of imputation methods: these can mask some marker data (i.e., delete at random) and, after performing imputation, assess the results in terms of efficiency and compare different methods. The goal is to evaluate and select the best approach for future imputation on a given genomic dataset.
+
+Main features:
+
+- Naive imputation (using mean or mode) via `impute.naive()`.
+- Beagle-based imputation (with or without genetic map) via `impute.beagle()`.
+
+Additional features (for testing and simulation):
+
+- Random masking of marker data via `delete.random()`.
+- Summary and diagnostics of missing/imputed data via `impute.summary()`.
+- Evaluate imputation misses/failures via `impute.misses()`.
+- Graphical exploration via `impute.plot()`.
+- Method evaluation and comparison via `test.impute()`.
+
+## Installation
+
+You can install `ASRtools` and `ASRimpute` from [GitHub](https://github.com/)
+with:
+
+```{r setup2, eval = FALSE}
+# install.packages("remotes")
+remotes::install_url("https://github.com/VSNinternational/asrtools/releases/latest/download/ASRtools_latest.tar.gz")
+remotes::install_url("https://github.com/VSNinternational/asrimpute/releases/latest/download/ASRimpute_latest.tar.gz")
+```
+
+### Dependencies
+
+`ASRimpute` depends on **R (>= 4.1.0)** and on the following packages:
+`data.table`, `R.utils`, and
+[`ASRtools`](https://github.com/VSNinternational/asrtools/releases/latest/download/ASRtools_latest.tar.gz).
+
+Some functionality additionally suggests `ggplot2`, `scattermore`, and
+[`ASRgenomics`](https://github.com/VSNinternational/asrgenomics/releases/latest/download/ASRgenomics_latest.tar.gz).
+
+> **Note on Beagle:** to use `impute.beagle()` you need:
+> 1. The Java runtime (version 1.8 or later version) must be available on your system;  
+> Follow the installation instructions on the official [Java](https://java.com) website.
+> 2. The Beagle JAR file. After installing `ASRimpute`, download it once with:
+
+```{r beagle_setup, eval = FALSE}
+ASRimpute::install.beagle()
+```
+
+> Beagle is saved in a user folder (`tools::R_user_dir("ASRimpute", "data")`),
+> so it is kept when `ASRimpute` is updated. Alternatively, point to your own
+> copy with `Sys.setenv(BEAGLE_JAR_PATH = "path/to/beagle.jar")`.
+
+## Loading the package
+
+Once installed, load the package as usual:
+
+```{r library, message = FALSE}
+library(ASRimpute)
+```
+
+A quick check that the package is ready:
+
+```{r check-package, eval = FALSE}
+?ASRimpute
+ls("package:ASRimpute")
+```
+
+## Overview
+
+```{r flowchart, echo = FALSE, out.width = "85%", fig.cap = "ASRimpute workflow overview."}
+knitr::include_graphics("../man/figures/flowchart.png")
+```
+
+### 1. Input data
+
+`ASRimpute` works with two complementary objects: a **genotype matrix** and, optionally, a **genomic map**.
+
+The genotype matrix `M` must be a numeric matrix with **individuals on the rows** and **SNP markers on the columns**. Row names should hold the individual (genotype) identifiers and column names the marker identifiers. Allele dosages are encoded with the integers **`0`**, **`1`** and **`2`** (typically counting copies of the reference or alternative allele), and **`NA`** is used for any missing call. This dosage encoding is required by every imputation and evaluation function in the package.
+
+The genomic map is a `data.frame` describing the position of each marker in the genotype matrix. It must contain at least three columns: **`marker`** (the marker name, matching the column names of `M`), **`chrom`** (the chromosome identifier) and **`pos`** (the physical position in bp). An optional fourth column **`cM`** gives the genetic position; without it Beagle assumes 1 cM = 1 Mb. The set of marker names in `map$marker` must correspond to (and cover) the columns of `M`; this alignment is what allows `impute.beagle()` to leverage linkage information when a map is supplied.
+
+If you want to inspect a fully formatted example before preparing your own data, the package ships with the demonstration datasets `geno.sealice` (genotype matrix) and `map.sealice` (genomic map), which can be loaded with `data()` as shown below and used as a template throughout this guide.
+
+```{r load-data}
+# Example genotype matrix and genomic map shipped with the package
+data(geno.sealice)
+data(map.sealice)
+```
+
+### 2. Imputing and evaluating
+
+`ASRimpute` supports three usage patterns.
+
+- Section **2.a.** shows the bare-minimum call to fill in missing genotypes with either naive or Beagle-based imputation.
+- Section **2.b.** introduces the evaluation workflow: artificially mask part of a reference matrix and score the imputation against the known truth using the diagnostic helpers.
+- Section **2.c.** scales that workflow up, running multiple methods across multiple missingness levels in a single call.
+
+### 2.a. Just impute
+
+Once the genotype matrix is loaded, the simplest way to fill in missing calls is to call `impute.naive()` directly on `M`. This function implements two marker-wise rules: with `method = "mean"`, every `NA` in a given column is replaced by the arithmetic mean of the observed dosages in that column, rounded to the nearest integer (keeping the `0/1/2` encoding); with `method = "mode"`, missing calls are instead replaced by the most frequent observed dosage in the column (keeping the `0/1/2` integer encoding). This function returns a matrix with the same dimensions and encoding as `M`, but with missing values imputed according to input.
+
+```{r impute-naive}
+# seed to make the sampling reproducible.
+set.seed(123)
+# sampling is only used to make the example faster.
+M_reference <- geno.sealice[1:15, sort(sample(1:ncol(geno.sealice), 500))]
+# using imputation by mean and mode
+impute.naive(M = M_reference, method = "mean") |> head(c(10, 5))
+impute.naive(M = M_reference, method = "mode") |> head(c(10, 5))
+```
+
+For a model-based alternative, `impute.beagle()` wraps the **Beagle 5.5** engine behind a single R call. After loading the data, the user only needs to provide three objects: the genotype matrix `M`, a `map` data.frame aligned to its columns (optional; see section 1) and an `allele` data.frame with the reference (`ref`) and alternative (`alt`) alleles for each marker (optional). These are used to write a valid VCF for Beagle; when `map` or `allele` are not provided, a dummy map (markers evenly spaced in their column order) or dummy alleles are created. This function also returns a matrix with the same dimensions and encoding as `M`, but with missing values imputed according to input.
+
+```{r impute-beagle, eval = FALSE}
+set.seed(123)
+M_reference <- geno.sealice[1:15, sort(sample(1:ncol(geno.sealice), 500))]
+# filtering to match M_reference
+map_reference <- map.sealice[map.sealice$marker %in% colnames(M_reference), ]
+# defining arbitrary alleles
+allele_f <- data.frame(ref = rep("G", ncol(M_reference)), alt = rep("C", ncol(M_reference)))
+# using imputation by beagle
+impute.beagle(
+  M = M_reference,
+  map = map_reference,
+  allele = allele_f
+)
+```
+
+In addition to the function arguments, any native Beagle parameter can be forwarded through `...`; two examples are `em` (whether to refine genotype likelihoods via the EM algorithm) and `iterations` (the number of phasing/ imputation iterations), shown below. See `?impute.beagle` for the full list of arguments and Beagle parameters accepted via `...`.
+
+```{r impute-beagle-extra, eval = FALSE}
+# `em` and `iterations` are Beagle parameters forwarded via `...`
+impute.beagle(
+  M = M_reference,
+  map = map_reference,
+  allele = allele_f,
+  stdout = TRUE,
+  em = FALSE,
+  iterations = 10
+) |> head(c(10, 5))
+```
+
+### 2.b. Testing imputation methods
+
+This section is **complementary** to the basic imputation calls in 2.a and is designed to help the user objectively assess how well a given method performs on their own dataset. The idea is to start from a (nearly) complete reference matrix `M_reference`, artificially introduce missing values at random with `delete.random()` to obtain `M_NA`, run any imputation method on `M_NA` to produce `M_imputed`, and finally compare `M_imputed` against the original `M_reference`. Since the true values are known, every imputation can be scored. The package bundles three diagnostic tools to streamline this workflow: `impute.summary()` reports global statistics on missingness and imputation, `impute.misses()` returns per-marker and per-individual error metrics, and `impute.plot()` provides a visual comparison of the three matrices. Together they make it easy to iterate over methods and parameter choices before committing to an imputation strategy.
+
+```{r build-test-set, message = FALSE}
+set.seed(123)
+# Initial matrix of reference data
+M_reference <- geno.sealice[1:15, sort(sample(1:ncol(geno.sealice), 500))]
+
+# Matrix with 10% of markers randomly masked to simulate missing data
+M_NA <- delete.random(M = M_reference, p.miss = 0.1, message = FALSE)
+
+# filtering map to match M_NA
+map_reference <- map.sealice[map.sealice$marker %in% colnames(M_NA), ]
+# defining arbitrary alleles
+allele_f <- data.frame(ref = rep("G", ncol(M_NA)), alt = rep("C", ncol(M_NA)))
+
+# Imputed matrix for comparison
+M_imputed <- impute.beagle(M = M_NA, map = map_reference, allele = allele_f)
+# or M_imputed <- impute.naive(M_NA, method = "mean")
+# or M_imputed <- impute.naive(M_NA, method = "mode")
+```
+
+`delete.random()` is the masking helper that given a "complete" reference matrix `M_reference`, it randomly replaces a fraction of the entries with `NA` so that the remaining values can be hidden from an imputation method and later used as ground truth. The proportion of missing values is controlled by `p.miss` (default `0.1`, i.e., 10%), and `seed` makes the masking reproducible across runs.
+
+Pre-existing `NA`s in `M_reference` are counted toward the target: with `p.miss = 0.1` on a matrix that already has 3% missing calls, only an additional 7% are introduced so that final missingness reaches 10% overall. The returned object has the same dimensions and dimnames as `M_reference` and can be passed directly to any imputation function (`impute.naive()`, `impute.beagle()`) and to the diagnostic helpers covered next.
+
+```{r impute-summary}
+# Summary of the imputation
+impute.summary(M_reference, M_NA, M_imputed)
+```
+
+`impute.summary()` returns a named list with eleven components. The first two describe the inputs and the imputed output; the rest score the imputation on the positions that were masked in `M_NA` and are known in `M_reference` (positions already missing in `M_reference` cannot be scored and are excluded):
+
+- `missingness`: counts and proportions of `NA` values in `M_reference`, `M_NA` and `M_imputed`. Useful as a sanity check that `M_imputed` has no residual `NA`s and that masking introduced the requested fraction.
+- `summary_imputed`: per-dosage (`0`/`1`/`2`) allele frequencies in `M_reference` versus `M_imputed`. A drift between the two columns indicates that the method is shifting the allele distribution rather than just filling gaps.
+- `concordance`: proportion of masked positions imputed exactly right. This is the main accuracy measure.
+- `concordance.class`: concordance split by the true genotype (`0`/`1`/`2`). Overall concordance is dominated by the most common genotype, so check here how well heterozygotes and the rarer homozygote are recovered.
+- `jaccard`: Jaccard-like similarity over the masked positions, in `[0, 1]`; closer to `1` means more imputations matched the reference dosage exactly.
+- `correlation`: Pearson correlation between reference and imputed dosages on the masked positions, pooled over all markers. Less strict than Jaccard — it gives credit to misses that are close to the true dosage (e.g., an imputed `1` against a true `2` counts more than an imputed `0`).
+- `r2`: mean per-marker squared correlation between reference and imputed dosages, the standard imputation-quality measure. Unlike the pooled `correlation`, it is not inflated by allele-frequency differences between markers; methods that impute a constant per marker (mean, mode) score `0`.
+- `r2.maf`: `r2` and concordance by minor-allele-frequency bin, since rare variants are the hardest to impute.
+- `mae`: mean absolute error between reference and imputed dosages on the masked positions, reported on the dosage scale (`0`–`2`) so it can be read directly as average deviation per imputed call.
+- `confusion`: confusion matrix with reference dosages on the rows and imputed dosages on the columns. Diagonal entries are correct calls; off-diagonal entries show the direction of each error.
+- `p.confusion`: column-normalised version of `confusion` — each column sums to one, answering *"given that the method imputed value k, what was the true dosage?"*. Useful for spotting systematic biases such as heterozygotes called as one of the homozygotes.
+
+```{r impute-misses}
+# evaluates the imputation misses
+impute.misses(M_reference, M_NA, M_imputed)$markers
+impute.misses(M_reference, M_NA, M_imputed)$individuals
+```
+
+`impute.misses()` returns a named list with two `data.table`s: `$markers` summarises imputation failures **per marker** and `$individuals` does the same **per individual**. Both tables are filtered to rows with at least one miss and sorted by `f_miss` in descending order, so the worst offenders appear at the top.
+
+The two tables share the same numeric columns:
+
+- `n_added_na`: number of values masked by `delete.random()` in that marker (or individual) whose true value is known.
+- `na_on_ref`: number of values already missing in `M_reference` — excluded from the miss count, since there is no truth to compare against.
+- `n_misses`: number of masked positions where `M_imputed` disagrees with `M_reference`.
+- `f_miss`: `n_misses / n_added_na`, the per-marker/per-individual failure rate among the positions that were actually masked.
+
+In addition, `$markers` carries `marker` and `n_individuals` columns; `$individuals` carries `individual` and `n_markers`. This makes it easy to spot markers that are consistently hard to impute or individuals whose missing calls are recovered less reliably than the rest.
+
+```{r impute-plot, eval = FALSE}
+# Comparative plot between the matrices
+library(ggplot2)
+library(scattermore)
+# Plot only missing values in the original matrix
+impute.plot(M_reference, NULL, NULL)
+# Plot original plus the missing values generated
+impute.plot(M_reference, M_NA, NULL)
+# Plot missing values and imputed values (hits/misses)
+impute.plot(M_reference, M_NA, M_imputed, plot.data = TRUE)
+```
+
+```{r impute-plot-show, eval = TRUE, echo = FALSE}
+library(ggplot2)
+library(scattermore)
+plt <- impute.plot(M_reference, M_NA, M_imputed, plot.data = FALSE)
+plt
+```
+
+```{r impute-plot-save, eval = TRUE, echo = FALSE}
+ggsave(
+  filename = "../man/figures/impute_plot.png", 
+  plot = plt,
+  width = 7, height = 4.375, #16:9
+  units = "in", dpi = 300, bg = "white")
+```
+
+`impute.plot()` produces a visual diagnostic of the imputation, overlaying every missing position on a marker (x-axis) × individual (y-axis) grid. For the full call, the colour code is:
+
+- **Black**: positions where `M_reference` itself is `NA`, so no truth exists to score against.
+- **Blue**: imputation **hits** — `M_imputed` matches `M_reference` exactly.
+- **Red**: imputation **misses** — `M_imputed` disagrees with `M_reference`.
+
+By default the function returns the `ggplot` object; setting `plot.data = TRUE` additionally returns the underlying long-format `data.table` (columns `row`, `col`, `colour`), useful when the user wants to build a custom plot or compute summary statistics from the hit/miss pattern.
+
+### 2.c. Testing multiple NA proportions
+
+When the user wants to scan a range of scenarios instead of testing one configuration at a time, `test.impute()` provides a convenient wrapper around the workflow described in 2.b. Internally, it loops over every proportion of missing data supplied in `p.miss` and every method listed in `methods`, calling `delete.random()` to mask the reference matrix, running the chosen imputation method, and collecting the diagnostics from `impute.summary()` / `impute.misses()` into a single tidy output. The `seed` argument makes the random masking reproducible, so different methods are compared on the same simulated missing pattern at each proportion. The result is a one-shot benchmark that lets the user pick the best-performing method (and tolerable missingness level) for their genomic dataset.
+
+```{r test-impute, eval = FALSE}
+set.seed(123)
+M_reference <- geno.sealice[1:15, sort(sample(1:ncol(geno.sealice), 500))]
+map_reference <- map.sealice[map.sealice$marker %in% colnames(M_reference), ]
+# testing multiple methods and multiple proportions (p.miss) of missing data
+test_imputation <- test.impute(
+  M = M_reference,
+  map = map_reference,
+  methods = c("beagle", "mean"),
+  seed = 123,
+  p.miss = c(0.1, 0.2, 0.3)
+)
+```
+
+`test.impute()` returns a named list with three components:
+
+- `summary`: a list of five tidy `data.frame` — `concordance`, `correlation`, `jaccard`, `mae` and `r2` — each in long format with columns `p.miss`, `metric`, `method`, `value`, `sd` and `n.reps`. With `reps > 1`, each scenario is repeated with independent random masks, `value` is the mean over replicates and `sd` its standard deviation, so differences between methods can be judged against random variation. This is the main object for comparing methods: every row corresponds to one method evaluated at one missingness level, ready to be plotted or aggregated.
+- `results`: a nested list with the full diagnostics for every combination of `p.miss` (outer level) and `method` (inner level). Each leaf carries the per-run `metrics` block (the scalar values that fed `summary`) plus the matrices and confusion tables produced by `impute.summary()` and `impute.misses()`. Use this when you want to inspect a specific run in detail.
+- `error_log`: the same nested structure as `results`, but populated only with the `p.miss` × `method` combinations that failed to run. Methods that succeeded across all proportions appear in `results` and are absent here.
+
+## Bibliography
+
+**Browning B.L., Zhou Y., Browning S.R.** (2018). *A one-penny imputed
+genome from next generation reference panels*. Am J Hum Genet
+103(3):338-348.
+doi:[10.1016/j.ajhg.2018.07.015](https://doi.org/10.1016/j.ajhg.2018.07.015)
+
+## Citation
+
+If you use `ASRimpute` in your research, please cite it as:
+
+> Souza, V.F., Galli, G., Murray, D., and Gezan, S.A. (2026). *ASRimpute: Imputation of SNP marker matrices and its evaluation*. Version 1.0.0. VSN International, Hemel Hempstead, United Kingdom.
+
+A BibTeX entry can be obtained at any time from R with:
+
+```{r citation, eval = FALSE}
+citation("ASRimpute")
+```
+
+## Contact
+
+Maintained by the VSN International team. For questions, bug reports or
+feature requests, please open an issue on GitHub or contact:
+
+- **General support** — [support@vsni.co.uk](mailto:support@vsni.co.uk)
+
+## License
+
+`ASRimpute` is released under the MIT License.
+Copyright © 2026 VSN International.
